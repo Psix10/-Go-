@@ -1,0 +1,92 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-cashapp}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5444}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  ledger:
+    build:
+      context: ./ledger
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL in .env}
+      REDIS_ADDR: redis:6379
+      REDIS_DB: ${REDIS_DB:-0}
+      LEDGER_GRPC_PORT: ${LEDGER_GRPC_PORT:-50051}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    stop_grace_period: ${STOP_GRACE_PERIOD:-15s}
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      LEDGER_ADDR: ${COMPOSE_LEDGER_ADDR:-ledger:50051}
+      HTTP_ADDR: ":${HTTP_PORT:-8080}"
+      HTTP_PORT: ${HTTP_PORT:-8080}
+      LEDGER_CONNECT_TIMEOUT: ${LEDGER_CONNECT_TIMEOUT:-5s}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-2s}
+      READY_TIMEOUT: ${READY_TIMEOUT:-1s}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
+      HTTP_READ_HEADER_TIMEOUT: ${HTTP_READ_HEADER_TIMEOUT:-5s}
+      HTTP_READ_TIMEOUT: ${HTTP_READ_TIMEOUT:-15s}
+      HTTP_WRITE_TIMEOUT: ${HTTP_WRITE_TIMEOUT:-20s}
+      HTTP_IDLE_TIMEOUT: ${HTTP_IDLE_TIMEOUT:-60s}
+    ports:
+      - "${HTTP_BIND_HOST:-127.0.0.1}:${GATEWAY_PORT:-8080}:${HTTP_PORT:-8080}"
+    depends_on:
+      db:
+        condition: service_healthy
+      ledger:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'wget -q -T 2 -O /dev/null "http://127.0.0.1:$$HTTP_PORT/ready"'
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    stop_grace_period: ${STOP_GRACE_PERIOD:-15s}
+    restart: unless-stopped
+
+volumes:
+  postgres_data: {}

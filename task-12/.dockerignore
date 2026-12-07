@@ -1,0 +1,9 @@
+**/.git
+**/*.exe
+**/*.test
+**/*.out
+**/.env
+**/.idea
+**/.vscode
+
+**/bin
