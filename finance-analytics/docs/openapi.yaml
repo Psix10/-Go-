@@ -1,0 +1,614 @@
+openapi: 3.0.3
+info:
+  title: Finance Analytics Gateway API
+  version: 1.0.0
+  description: 'HTTP Gateway for Ledger gRPC. Auth is implemented inside Gateway. Application endpoints
+    require JWT; /ping and auth endpoints are public. IMPORTANT: the current Ledger interface does not
+    accept a user identifier; transactions and budgets are shared, not isolated per authenticated user.
+    Known application errors use JSON {error: string}; router-generated 404/405 responses and external
+    proxy errors may be non-JSON. This document describes the supplied source bundle, not a live availability
+    guarantee.'
+servers:
+- url: http://localhost:8080
+  description: Local Gateway; public deployments use their current HTTPS base URL.
+tags:
+- name: Health
+- name: Auth
+- name: Budgets
+- name: Transactions
+- name: Reports
+- name: CSV
+security:
+- bearerAuth: []
+paths:
+  /ping:
+    get:
+      tags:
+      - Health
+      operationId: ping
+      summary: Gateway liveness check
+      description: Does not guarantee that Ledger or the databases are available.
+      security: []
+      responses:
+        '200':
+          description: Gateway responds.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: pong
+  /api/auth/register:
+    post:
+      tags:
+      - Auth
+      operationId: register
+      summary: Register a user
+      responses:
+        '201':
+          description: User created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisteredUser'
+        '500': &id001
+          description: Internal error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504': &id002
+          description: Request canceled or timed out. A write may already have completed; verify stored
+            data before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: Invalid JSON or registration validation error; body limited to 4096 bytes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Registration is disabled by configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Username already taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      security: []
+  /api/auth/login:
+    post:
+      tags:
+      - Auth
+      operationId: login
+      summary: Obtain a JWT
+      responses:
+        '200':
+          description: Authentication succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '401':
+          description: Invalid username or password.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500': *id001
+        '504': *id002
+        '400':
+          description: Invalid JSON; body limited to 4096 bytes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      security: []
+  /api/budgets:
+    get:
+      tags:
+      - Budgets
+      operationId: listBudgets
+      summary: List budgets
+      responses:
+        '200':
+          description: Budget list; empty list is [].
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Budget'
+        '401': &id003
+          $ref: '#/components/responses/Unauthorized'
+        '500': *id001
+        '504': *id002
+    post:
+      tags:
+      - Budgets
+      operationId: setBudget
+      summary: Create or update a category budget
+      responses:
+        '201':
+          description: Budget created or updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+        '401': *id003
+        '500': *id001
+        '504': *id002
+        '400':
+          description: Invalid JSON or invalid budget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBudget'
+      description: Upsert by category. The Gateway sets period to month; period is not a request field.
+        Both creation and update return 201.
+  /api/transactions:
+    get:
+      tags:
+      - Transactions
+      operationId: listTransactions
+      summary: List transactions
+      responses:
+        '200':
+          description: Transaction list; empty list is [].
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Transaction'
+        '401': *id003
+        '500': *id001
+        '504': *id002
+    post:
+      tags:
+      - Transactions
+      operationId: createTransaction
+      summary: Create a transaction
+      responses:
+        '201':
+          description: Transaction created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '401': *id003
+        '500': *id001
+        '504': *id002
+        '400':
+          description: Invalid JSON, amount, category or date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Budget exceeded; the transaction is rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTransaction'
+      description: No idempotency key is implemented. Do not retry an uncertain write without checking
+        stored data.
+  /api/reports/summary:
+    get:
+      tags:
+      - Reports
+      operationId: getReportSummary
+      summary: Get expense summary for a period
+      responses:
+        '200':
+          description: Expense summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSummary'
+        '401': *id003
+        '500': *id001
+        '504': *id002
+        '400':
+          description: Missing or invalid from/to date, or from is after to.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+        description: YYYY-MM-DD. from must not be after to.
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+        description: YYYY-MM-DD. from must not be after to.
+  /api/transactions/export.csv:
+    get:
+      tags:
+      - CSV
+      operationId: exportTransactions
+      summary: Export transactions as CSV
+      responses:
+        '200':
+          description: UTF-8 CSV attachment.
+          content:
+            text/csv:
+              schema:
+                type: string
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="transactions.csv"
+            X-Content-Type-Options:
+              schema:
+                type: string
+                enum:
+                - nosniff
+        '401': *id003
+        '500': *id001
+        '504': *id002
+  /api/transactions/import.csv:
+    post:
+      tags:
+      - CSV
+      operationId: importTransactions
+      summary: Import CSV transactions
+      responses:
+        '200':
+          description: Import finished, possibly with rejected records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CSVImportResult'
+        '401': *id003
+        '500':
+          description: Import interrupted by an internal error. Some records may already be stored. A
+            partial summary is included only when received from Ledger; otherwise only error is returned.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - not:
+                      required:
+                      - total
+                - $ref: '#/components/schemas/CSVImportFailure'
+        '504':
+          description: Import canceled or timed out. Some records may already be stored. A partial summary
+            is included only when received from Ledger; otherwise only error is returned.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - not:
+                      required:
+                      - total
+                - $ref: '#/components/schemas/CSVImportFailure'
+        '400':
+          description: Empty CSV, invalid header or structure, or more than 1000 data records. File-level
+            validation precedes writes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: CSV body exceeds 2 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Content-Type must be text/csv; a supplied charset must be utf-8.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: 'Raw UTF-8 CSV, not multipart/form-data; UTF-8 BOM is accepted. Comma delimiter. Header:
+        amount,category,description,date OR id,amount,category,description,date; input id is ignored.
+        Maximum 1000 data records and 2097152 body bytes. Invalid records and budget conflicts are rejected
+        individually. Processing is sequential; completed writes are not rolled back after interruption.
+        Reimporting creates duplicates. If the partial summary is missing, writes may still have occurred.
+        Default request context timeout is 15 seconds (2 seconds for other API operations).'
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+              description: Raw CSV; size limit is in bytes.
+            example: 'amount,category,description,date
+
+              100,food,Lunch,2026-12-12
+
+              '
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired Bearer token.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: unauthorized
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+      example:
+        error: budget exceeded
+    CreateBudget:
+      type: object
+      required:
+      - category
+      - limit
+      properties:
+        category: &id005
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Must contain a non-whitespace character.
+        limit: &id004
+          type: number
+          format: double
+          minimum: 0
+          exclusiveMinimum: true
+          description: Finite positive number.
+      example:
+        category: food
+        limit: 1000
+    Budget:
+      type: object
+      required:
+      - category
+      - limit
+      - period
+      properties:
+        category:
+          type: string
+        limit:
+          type: number
+          format: double
+        period:
+          type: string
+          enum:
+          - month
+    CreateTransaction:
+      type: object
+      required:
+      - amount
+      - category
+      - date
+      properties:
+        amount: *id004
+        category: *id005
+        description: &id006
+          type: string
+          default: ''
+        date: &id007
+          type: string
+          format: date
+      example:
+        amount: 100
+        category: food
+        description: Lunch
+        date: '2026-12-12'
+    Transaction:
+      type: object
+      required:
+      - id
+      - amount
+      - category
+      - description
+      - date
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        amount: *id004
+        category: *id005
+        description: *id006
+        date: *id007
+    Credentials:
+      type: object
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          description: 'Registration: trimmed value, 3 to 50 Unicode characters. Login also trims surrounding
+            whitespace.'
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          description: 'Registration: 8 to 72 bytes. Password is not trimmed.'
+    Token:
+      type: object
+      required:
+      - token
+      - token_type
+      - expires_at
+      properties:
+        token:
+          type: string
+          description: 'JWT; use as Authorization: Bearer <token>.'
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        expires_at:
+          type: string
+          format: date-time
+    CategorySummary:
+      type: object
+      required:
+      - category
+      - amount
+      properties:
+        category:
+          type: string
+        amount:
+          type: number
+          format: double
+        budget:
+          type: number
+          format: double
+          description: Omitted when no budget is applied.
+        remaining:
+          type: number
+          format: double
+          description: Budget minus reported amount; omitted when no budget is applied.
+        budgetUsedPercent:
+          type: number
+          format: double
+          description: Reported amount / budget * 100; omitted when no budget is applied.
+    ReportSummary:
+      type: object
+      required:
+      - from
+      - to
+      - total
+      - categories
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        total:
+          type: number
+          format: double
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategorySummary'
+      example:
+        from: '2026-12-01'
+        to: '2026-12-12'
+        total: 100
+        categories:
+        - category: food
+          amount: 100
+          budget: 1000
+          remaining: 900
+          budgetUsedPercent: 10
+    CSVRowError:
+      type: object
+      required:
+      - row
+      - error
+      properties:
+        row:
+          type: integer
+          minimum: 2
+          description: 'CSV record number: header is record 1, not necessarily a physical line number.'
+        error:
+          type: string
+    CSVImportResult:
+      type: object
+      required:
+      - total
+      - created
+      - rejected
+      - unprocessed
+      - errors
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        created:
+          type: integer
+          minimum: 0
+        rejected:
+          type: integer
+          minimum: 0
+        unprocessed:
+          type: integer
+          minimum: 0
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CSVRowError'
+      example:
+        total: 4
+        created: 3
+        rejected: 1
+        unprocessed: 0
+        errors:
+        - row: 5
+          error: budget exceeded
+    CSVImportFailure:
+      allOf:
+      - $ref: '#/components/schemas/Error'
+      - $ref: '#/components/schemas/CSVImportResult'
+    RegisteredUser:
+      type: object
+      required:
+      - id
+      - username
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: User identifier.
+        username:
+          type: string
