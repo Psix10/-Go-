@@ -1,0 +1,4 @@
+services:
+  gateway:
+    environment:
+      REGISTRATION_ENABLED: "false"

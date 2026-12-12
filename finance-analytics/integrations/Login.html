@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><base target="_top"><meta charset="utf-8">
+<style>
+body{font:14px Arial,sans-serif;padding:12px;color:#202124}label{display:block;margin-top:12px}
+input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:8px;margin-top:4px}
+button{margin-top:16px;padding:9px 16px}#message{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}
+small{color:#555} .check{display:flex;gap:8px;align-items:center}
+</style></head><body>
+<form id="loginForm">
+<label>Публичный HTTPS-адрес Gateway
+<input id="baseUrl" type="url" required placeholder="https://finance.example.com" value="<?= baseUrl ?>"></label>
+<small>Только адрес доверенного сервера, без /api. Пароль отправляется на этот адрес.</small>
+<label>Имя пользователя<input id="username" type="text" autocomplete="username" required></label>
+<label>Пароль<input id="password" type="password" autocomplete="current-password" required></label>
+<label class="check"><input id="registerFirst" type="checkbox">Сначала зарегистрировать нового пользователя</label>
+<small>Если пользователь уже создан, флажок не устанавливайте. Регистрация может быть отключена сервером.</small>
+<br><button id="submit" type="submit">Войти</button>
+<button type="button" onclick="google.script.host.close()">Закрыть</button>
+<div id="message" role="status" aria-live="polite"></div>
+</form>
+<script>
+document.getElementById('loginForm').addEventListener('submit', function(event) {
+  event.preventDefault();
+  const button = document.getElementById('submit');
+  const password = document.getElementById('password');
+  const message = document.getElementById('message');
+  button.disabled = true;
+  message.textContent = 'Выполняется запрос…';
+  const form = {
+    baseUrl: document.getElementById('baseUrl').value,
+    username: document.getElementById('username').value,
+    password: password.value,
+    registerFirst: document.getElementById('registerFirst').checked
+  };
+  password.value = '';
+  google.script.run.withSuccessHandler(function(result) {
+    message.textContent = result;
+    document.getElementById('registerFirst').checked = false;
+    button.disabled = false;
+  }).withFailureHandler(function(error) {
+    message.textContent = error && error.message ? error.message : 'Ошибка входа';
+    button.disabled = false;
+  }).loginFinanceFromDialog(form);
+});
+</script></body></html>

@@ -1,0 +1,110 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: acceptance
+      POSTGRES_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      POSTGRES_DB: acceptance
+    volumes:
+      - acceptance_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U acceptance -d acceptance
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate-ledger:
+    image: finance-analytics-migrations:dev
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://acceptance:${ACCEPTANCE_DB_PASSWORD:?required}@postgres:5432/acceptance?sslmode=disable
+    command:
+      - "-dir"
+      - "/migrations/ledger"
+      - "-table"
+      - "goose_db_version"
+      - "up"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  migrate-auth:
+    image: finance-analytics-migrations:dev
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://acceptance:${ACCEPTANCE_DB_PASSWORD:?required}@postgres:5432/acceptance?sslmode=disable
+    command:
+      - "-dir"
+      - "/migrations/auth"
+      - "-table"
+      - "auth_goose_db_version"
+      - "up"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-ledger:
+        condition: service_completed_successfully
+    restart: "no"
+
+  ledger:
+    image: finance-analytics-ledger:dev
+    environment:
+      DATABASE_URL: postgres://acceptance:${ACCEPTANCE_DB_PASSWORD:?required}@postgres:5432/acceptance?sslmode=disable
+      LEDGER_GRPC_ADDR: "0.0.0.0:50051"
+      REDIS_ADDR: "redis:6379"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate-ledger:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+
+  gateway:
+    image: finance-analytics-gateway:dev
+    environment:
+      DATABASE_URL: postgres://acceptance:${ACCEPTANCE_DB_PASSWORD:?required}@postgres:5432/acceptance?sslmode=disable
+      JWT_SECRET: ${ACCEPTANCE_JWT_SECRET:?required}
+      JWT_TTL: "1h"
+      REGISTRATION_ENABLED: "true"
+      GATEWAY_ADDR: "0.0.0.0:8080"
+      LEDGER_GRPC_TARGET: "ledger:50051"
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ledger:
+        condition: service_started
+      migrate-auth:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/ping
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    stop_signal: SIGINT
+    stop_grace_period: 15s
+
+volumes:
+  acceptance_data: {}

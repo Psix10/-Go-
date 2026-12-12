@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: local-test-only
+      POSTGRES_DB: postgres
+    volumes:
+      - test_postgres_data:/var/lib/postgresql/data
+      - ./deploy/tests/init.sql:/docker-entrypoint-initdb.d/001-tests.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U testuser -d postgres
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  tests:
+    image: finance-analytics-tests:dev
+    build:
+      context: .
+      dockerfile: deploy/tests/Dockerfile
+    environment:
+      LEDGER_TEST_DATABASE_URL: postgres://testuser:local-test-only@postgres:5432/cashapp_ledger_test?sslmode=disable
+      API_TEST_DATABASE_URL: postgres://testuser:local-test-only@postgres:5432/cashapp_api_test?sslmode=disable
+      TEST_REDIS_ADDR: redis:6379
+      TEST_REDIS_PASSWORD: ""
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: "15"
+      GOOSE_DRIVER: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        echo "========== TEST TOOLCHAIN =========="
+        go version
+        go env GOOS GOARCH CGO_ENABLED CC
+        gcc --version
+
+        echo "========== PREPARE TEST DATABASES =========="
+        for db in cashapp_ledger_test cashapp_api_test; do
+          export GOOSE_DBSTRING="postgres://testuser:local-test-only@postgres:5432/$$db?sslmode=disable"
+
+          goose \
+            -dir /src/ledger/migrations \
+            -table goose_db_version \
+            up
+
+          goose \
+            -dir /src/gateway/migrations \
+            -table auth_goose_db_version \
+            up
+        done
+
+        echo "========== LEDGER ALL TESTS =========="
+        cd /src/ledger
+        go test -tags=integration -count=1 -p=1 -parallel=1 -timeout=300s ./...
+
+        echo "========== GATEWAY ALL TESTS =========="
+        cd /src/gateway
+        go test -tags=integration -count=1 -p=1 -parallel=1 -timeout=300s ./...
+
+        echo "========== ALL TESTS PASSED =========="
+
+volumes:
+  test_postgres_data: {}
