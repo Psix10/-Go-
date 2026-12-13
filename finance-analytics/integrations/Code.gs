@@ -107,31 +107,46 @@ function financeHttp_(url, method, payload, token) {
     followRedirects: false,
     validateHttpsCertificates: true
   };
+
+  // Специальный заголовок только для бесплатных доменов ngrok.
+  if (/^https:\/\/[a-z0-9-]+\.ngrok-free\.(dev|app)(?::443)?(?:\/|$)/i.test(url)) {
+    options.headers['ngrok-skip-browser-warning'] = '1';
+  }
+
   if (token) options.headers.Authorization = 'Bearer ' + token;
+
   if (payload !== undefined) {
     options.contentType = 'application/json; charset=utf-8';
     options.payload = JSON.stringify(payload);
   }
+
   let response;
-  try { response = UrlFetchApp.fetch(url, options); }
-  catch (_) {
+  try {
+    response = UrlFetchApp.fetch(url, options);
+  } catch (_) {
     throw new Error('Не получен ответ API. Для операции записи результат неизвестен: проверьте данные на сервере перед повтором.');
   }
+
   const status = response.getResponseCode();
   let data;
-  try { data = JSON.parse(response.getContentText()); }
-  catch (_) {
+  try {
+    data = JSON.parse(response.getContentText());
+  } catch (_) {
     const error = new Error('HTTP ' + status + ': API вернул не JSON. Проверьте адрес Gateway и промежуточный прокси.');
     // Даже 2xx с неверным телом может означать успешную запись.
     error.httpStatus = status;
     throw error;
   }
+
   if (status < 200 || status >= 300) {
-    const message = data && typeof data.error === 'string' ? data.error.slice(0, 300) : 'ошибка API';
+    const message = data && typeof data.error === 'string'
+      ? data.error.slice(0, 300)
+      : 'ошибка API';
     const error = new Error('HTTP ' + status + ': ' + message);
     error.httpStatus = status;
     throw error;
   }
+
   return {status: status, data: data};
 }
 
